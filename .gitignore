@@ -1,0 +1,23 @@
+# Environment variables / API keys
+.env
+1.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# SSL keys (self-signed)
+server.crt
+server.key
+
+# OS
+Thumbs.db
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+
+# Node
+node_modules/

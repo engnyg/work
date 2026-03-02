@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>遊戲與 AI 中心</title>
+    
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&family=Microsoft+JhengHei&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="css/style.min.css?patch=3x1">
+    <link rel="preload" as="image" href="media/repeat.png" />
+    <link rel="preload" as="image" href="media/preloader-dino.png">
+    <link rel="preload" as="image" href="media/3d-title.png">
+
+    <style>
+        /* --- 全域設定 --- */
+        body { font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; background-color: #111827; color: #f3f4f6; margin: 0; padding: 0; overflow: hidden; touch-action: none; }
+        .game-wrapper { display: none; width: 100vw; height: 100vh; flex-direction: column; justify-content: center; align-items: center; position: relative; background-color: #111827; z-index: 50; }
+        .back-to-menu { position: fixed; top: 20px; right: 20px; z-index: 1000; background-color: rgba(252, 163, 17, 0.8); color: white; border: none; padding: 10px 20px; border-radius: 8px; font-size: 1em; font-weight: 600; cursor: pointer; transition: background-color 0.3s; }
+        .back-to-menu:hover { background-color: rgba(232, 140, 0, 0.9); }
+        .selected-game { border: 4px solid #fca311 !important; box-shadow: 0 0 30px rgba(252, 163, 17, 0.8) !important; transform: scale(1.05) !important; z-index: 10; position: relative; background-color: #1f2937 !important; }
+
+        /* --- AI HUD --- */
+        #ai-hud-container { position: absolute; top: 0; left: 0; width: 100%; height: 35%; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 50; pointer-events: none; }
+        #ai-visualizer { width: 80px; height: 80px; border-radius: 50%; background: #374151; display: flex; justify-content: center; align-items: center; font-size: 2.5rem; box-shadow: 0 0 20px rgba(0,0,0,0.5); transition: all 0.3s ease; position: relative; pointer-events: none; }
+        #ai-subtitle-box { margin-top: 20px; background: rgba(17, 24, 39, 0.85); backdrop-filter: blur(4px); padding: 15px 30px; border-radius: 20px; text-align: center; max-width: 80%; min-height: 80px; border: 1px solid rgba(75, 85, 99, 0.4); transition: all 0.3s; pointer-events: none; }
+        .subtitle-main { font-size: 1.2rem; color: #fff; font-weight: bold; margin-bottom: 5px; }
+        .subtitle-sub { font-size: 0.9rem; color: #9ca3af; }
+
+        /* AI 狀態動畫 */
+        .ai-idle { border: 2px solid #6b7280; color: #9ca3af; }
+        .ai-listening { background: #ef4444 !important; color: white; animation: pulse-listen 1.5s infinite; border: 2px solid #fee2e2; }
+        .ai-thinking { background: #f59e0b !important; color: white; animation: spin 2s infinite linear; }
+        .ai-speaking { background: #10b981 !important; color: white; animation: pulse-speak 1s infinite; border: 2px solid #d1fae5; }
+        @keyframes pulse-listen { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); transform: scale(1); } 70% { box-shadow: 0 0 0 20px rgba(239, 68, 68, 0); transform: scale(1.1); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); transform: scale(1); } }
+        @keyframes pulse-speak { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        /* --- 聊天室樣式 --- */
+        #chat-box { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 15px; scrollbar-width: thin; scrollbar-color: #4b5563 #1f2937; }
+        .message { max-width: 90%; padding: 12px; border-radius: 12px; font-size: 1rem; line-height: 1.4; word-wrap: break-word; }
+        .ai-msg { background-color: #374151; align-self: flex-start; border-bottom-left-radius: 2px; color: #fff; }
+        .user-msg { background-color: #2563eb; align-self: flex-end; border-bottom-right-radius: 2px; color: #fff; }
+        .tailo { font-size: 0.85rem; color: #9ca3af; margin-top: 4px; font-style: italic; }
+        #record-btn { width: 100%; height: 60px; font-size: 1.1rem; border-radius: 30px; border: none; background: linear-gradient(135deg, #10b981, #059669); color: white; font-weight: bold; box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4); transition: all 0.2s; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        #record-btn.recording { background: #ef4444; animation: pulse-record 1.5s infinite; box-shadow: none; }
+        @keyframes pulse-record { 0% { opacity: 1; } 50% { opacity: 0.6; } 100% { opacity: 1; } }
+
+        /* --- 遊戲 1: 憤怒火箭 UI --- */
+        #rocket-game-wrapper { background-color: #1a1a2e; }
+        #rocket-game-wrapper h1 { color: #fca311; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); }
+        #rocket-game-container { border: 3px solid #fca311; border-radius: 15px; box-shadow: 0 0 30px rgba(252, 163, 17, 0.4); position: relative; overflow: hidden; background: linear-gradient(to top, #1e3a8a, #3b82f6); width: 95vw; height: 75vh; max-width: 1200px; }
+        #rocket-gameCanvas { display: block; background-color: transparent; width: 100%; height: 100%; }
+        #rocket-ui-container { position: absolute; top: 15px; left: 15px; right: 15px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; text-shadow: 1px 1px 3px #000; }
+        .rocket-ui-element { background-color: rgba(26, 26, 46, 0.7); padding: 10px 18px; border-radius: 10px; font-size: 1.25em; font-weight: 600; border: 2px solid rgba(255, 255, 255, 0.2); }
+        #rocket-message-modal { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background-color: rgba(20, 20, 35, 0.85); backdrop-filter: blur(5px); padding: 35px 55px; border-radius: 20px; text-align: center; display: none; flex-direction: column; gap: 15px; border: 3px solid #fca311; box-shadow: 0 0 25px rgba(0,0,0,0.6); }
+        #rocket-action-button { margin-top: 15px; padding: 12px 30px; font-size: 1.3em; font-weight: 600; border: none; border-radius: 10px; background: linear-gradient(145deg, #fca311, #e85d04); color: white; cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.4); }
+        #rocket-controls-info { margin-top: 15px; font-size: 1.1em; color: #a0a0c0; text-align: center; }
+
+        /* --- 遊戲 2: 彈珠彈射 UI --- */
+        #pinball-game-wrapper { background-image: linear-gradient(to bottom right, #581c87, #1e1b4b, #1e3a8a); }
+        .led-glow-on { box-shadow: 0 0 20px #ff4444, 0 0 40px #ff4444; animation: pulse-red 1.5s infinite; }
+        .led-glow-off { box-shadow: 0 0 5px #666; }
+        @keyframes pulse-red { 0%, 100% { box-shadow: 0 0 20px #ff4444, 0 0 40px #ff4444; } 50% { box-shadow: 0 0 30px #ff6666, 0 0 60px #ff6666; } }
+        #pinball-gameCanvas { border: 3px solid #4f46e5; border-radius: 10px; background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%); width: 100%; max-width: 800px; height: auto; aspect-ratio: 3/2; }
+        .connection-indicator { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+        .connected { background-color: #10b981; box-shadow: 0 0 8px #10b981; animation: pulse-green 2s infinite; }
+        .disconnected { background-color: #ef4444; }
+        @keyframes pulse-green { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        
+        /* --- 遊戲 3: 3D Dino UI & MQTT Status --- */
+        #dino-game-wrapper {
+             background-color: transparent; 
+             overflow: hidden;
+             display: none;
+             position: absolute;
+             top: 0;
+             left: 0;
+             width: 100vw;
+             height: 100vh;
+             z-index: 50; 
+        }
+        #mqtt-status {
+            position: absolute;
+            top: 60px;
+            left: 20px;
+            z-index: 900;
+            padding: 8px 12px;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: #ffaa00;
+            font-family: "Courier New", Courier, monospace;
+            font-size: 14px;
+            font-weight: bold;
+            border-radius: 4px;
+            pointer-events: none;
+            transition: background-color 0.3s, color 0.3s;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.5);
+            display: none;
+        }
+        /* [新增] Dino 計時器樣式 */
+        #dino-timer {
+            position: absolute;
+            top: 60px;
+            right: 20px; 
+            z-index: 900;
+            padding: 8px 15px;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: #fff;
+            font-family: "Courier New", Courier, monospace;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 8px;
+            pointer-events: none;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.5);
+            display: none; 
+            border: 2px solid #535353;
+        }
+
+        /* 小恐龍 UI 顯示修正 */
+        #game-restart {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            z-index: 100 !important; 
+            display: flex !important; 
+            flex-direction: column !important;
+            justify-content: center !important;
+            align-items: center !important;
+            pointer-events: auto !important;
+            background: rgba(0,0,0,0.3);
+        }
+        #game-restart.hidden { display: none !important; }
+        #game-restart img {
+            width: 80px !important;
+            height: 80px !important;
+            margin-top: 20px !important;
+            cursor: pointer !important;
+            display: block !important;
+        }
+        #game-restart h1 {
+            font-size: 3rem !important;
+            color: white !important;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            margin-bottom: 20px !important;
+        }
+
+        /* 初始化按鈕 */
+        #init-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.95); z-index: 5000;
+            display: flex; justify-content: center; align-items: center; flex-direction: column;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="init-overlay">
+        <h1 class="text-4xl font-bold text-white mb-8 text-center px-4">準備好進入遊戲中心了嗎？</h1>
+        <button id="start-system-btn" class="px-8 py-4 bg-gradient-to-r from-purple-500 to-pink-500 rounded-full text-white text-xl font-bold hover:scale-105 transition-transform shadow-lg shadow-purple-500/50">
+            點擊啟用 AI 語音與音效
+        </button>
+    </div>
+
+    <div id="selection-menu" class="flex flex-col w-full h-screen items-center justify-center relative bg-gray-900">
+        
+        <div id="ai-hud-container">
+            <div id="ai-visualizer" class="ai-idle"><span id="ai-icon">😴</span></div>
+            <div id="ai-subtitle-box">
+                <div id="ai-main-text" class="subtitle-main">拍手 (👏) 喚醒管家</div>
+                <div id="ai-sub-text" class="subtitle-sub">在選單直接對話，或選擇右邊進入聊天室</div>
+            </div>
+            <button id="clap-toggle-btn" class="mt-4 flex items-center gap-3 px-5 py-2 rounded-full bg-gray-800 border border-gray-600 hover:bg-gray-700 transition-all shadow-lg backdrop-blur-sm z-50 cursor-pointer pointer-events-auto">
+                <div id="clap-indicator" class="w-3 h-3 rounded-full bg-green-500 shadow-[0_0_8px_#22c55e] transition-all"></div>
+                <span id="clap-text" class="text-sm font-bold text-gray-300 select-none">拍手喚醒: ON</span>
+            </button>
+        </div>
+
+        <div class="flex-1 w-full flex items-center justify-center mt-20">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 w-full max-w-7xl px-4">
+                
+                <div id="start-rocket-game" class="bg-gray-800 rounded-2xl p-6 transition-transform duration-300 cursor-pointer shadow-lg hover:shadow-purple-500/50 flex flex-col items-center text-center h-72 justify-center border border-gray-700 relative z-30">
+                    <div class="text-5xl mb-4">🚀</div>
+                    <h2 class="text-2xl font-bold text-amber-400 mb-2">憤怒火箭</h2>
+                    <p class="text-gray-400 text-sm">壓力感測發射<br>精準控制角度</p>
+                </div>
+
+                <div id="start-pinball-game" class="bg-gray-800 rounded-2xl p-6 transition-transform duration-300 cursor-pointer shadow-lg hover:shadow-blue-500/50 flex flex-col items-center text-center h-72 justify-center border border-gray-700 relative z-30">
+                    <div class="text-5xl mb-4">🔮</div>
+                    <h2 class="text-2xl font-bold text-cyan-400 mb-2">彈珠彈射</h2>
+                    <p class="text-gray-400 text-sm">體感控制球拍<br>挑戰三道關卡</p>
+                </div>
+
+                <div id="start-dino-game" class="bg-gray-800 rounded-2xl p-6 transition-transform duration-300 cursor-pointer shadow-lg hover:shadow-yellow-500/50 flex flex-col items-center text-center h-72 justify-center border border-gray-700 relative z-30">
+                    <div class="text-5xl mb-4">🦖</div>
+                    <h2 class="text-2xl font-bold text-yellow-400 mb-2">3D 小恐龍</h2>
+                    <p class="text-gray-400 text-sm">Webcam 體感控制<br>跳躍閃避障礙</p>
+                </div>
+
+                <div id="start-ai-game" class="bg-gray-800 rounded-2xl p-6 transition-transform duration-300 cursor-pointer shadow-lg hover:shadow-green-500/50 flex flex-col items-center text-center h-72 justify-center border border-gray-700 relative z-30">
+                    <div class="text-5xl mb-4">🚪</div>
+                    <h2 class="text-2xl font-bold text-emerald-400 mb-2">進入聊天室</h2>
+                    <p class="text-gray-400 text-sm">深度對話模式<br>查看歷史紀錄</p>
+                </div>
+
+            </div>
+        </div>
+        
+        <div class="mb-8 text-gray-500 text-sm bg-gray-900 px-6 py-2 rounded-full border border-gray-800 z-30">
+            操作說明: 左右傾斜切換 / 施壓 (>1000) 進入 / 👏 拍手喚醒 AI
+        </div>
+    </div>
+
+    <div id="rocket-game-wrapper" class="game-wrapper">
+        <button class="back-to-menu">返回選單</button>
+        <h1>憤怒火箭 (Angry Rocket)</h1>
+        <div id="rocket-game-container">
+            <canvas id="rocket-gameCanvas"></canvas>
+            <div id="rocket-ui-container">
+                <div id="rocket-score" class="rocket-ui-element">分數: 0</div>
+                <div id="rocket-level-display" class="rocket-ui-element">關卡: 1</div>
+                <div id="rocket-timer" class="rocket-ui-element">時間: 00:00</div>
+                <div id="rocket-angle-display" class="rocket-ui-element">角度: 45°</div>
+                <div id="rocket-mqtt-status" class="rocket-ui-element" style="color: #ffc107;">MQTT: 未連線</div>
+                <div id="rocket-rockets-left" class="rocket-ui-element">🚀 剩餘火箭: 5</div>
+            </div>
+            <div id="rocket-message-modal">
+                <h2 id="rocket-message-title">Level Clear!</h2>
+                <p id="rocket-message-score">你的總分: 12500</p>
+                <p id="rocket-message-rating"></p>
+                <button id="rocket-action-button">下一關</button>
+            </div>
+        </div>
+        <div id="rocket-controls-info">
+            壓力操作: 施壓 (>850) 蓄力 | 釋放壓力 (< 850) 發射 | 下一關/重玩: 壓力 < -1000<br>
+            角度操作: MPU6050 或 [上/下方向鍵] | 備用蓄力: 按住 [空白鍵]
+        </div>
+    </div>
+
+    <div id="pinball-game-wrapper" class="game-wrapper">
+         <button class="back-to-menu">返回選單</button>
+        <div class="container mx-auto px-4 py-6 flex flex-col items-center w-full">
+            <div class="text-center mb-4">
+                <h1 class="text-4xl font-bold text-white mb-2">MQTT 打磚塊遊戲</h1>
+                <p class="text-gray-300">使用 MQTT 訊息控制球拍移動</p>
+            </div>
+            <div class="flex flex-col lg:flex-row gap-6 max-w-6xl mx-auto w-full items-start">
+                <div class="flex-1 w-full lg:w-auto">
+                    <div class="bg-white bg-opacity-10 backdrop-blur-sm rounded-2xl p-6">
+                        <div class="flex justify-around items-center mb-4">
+                            <div class="text-white text-center"><span class="text-lg font-semibold">分數</span><br><span id="pinball-score" class="text-2xl font-bold text-yellow-400">0</span></div>
+                            <div class="text-white text-center"><span class="text-lg font-semibold">時間</span><br><span id="pinball-timer" class="text-2xl font-bold text-cyan-400">0</span></div>
+                            <div class="text-white text-center"><span class="text-lg font-semibold">評分</span><br><span id="pinball-rating" class="text-2xl font-bold text-green-400">-</span></div>
+                            <div class="text-white text-center"><span class="text-lg font-semibold">生命</span><br><span id="pinball-lives" class="text-2xl font-bold text-red-400">3</span></div>
+                        </div>
+                        <div class="flex justify-center"><canvas id="pinball-gameCanvas" width="600" height="400"></canvas></div>
+                        <div class="mt-4 text-center">
+                            <button id="pinball-startBtn" class="bg-green-600 hover:bg-green-700 text-white font-semibold py-2 px-6 rounded-lg transition-all duration-200 mr-4">開始遊戲</button>
+                            <button id="pinball-resetBtn" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-6 rounded-lg transition-all duration-200">重新開始</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="w-full lg:w-80 flex-shrink-0">
+                    <div class="bg-black rounded-2xl p-6 mb-6">
+                        <h3 class="text-white text-lg font-semibold mb-4 text-center">MQTT LED 狀態</h3>
+                        <div class="text-center">
+                            <div id="pinball-ledLight" class="w-20 h-20 mx-auto rounded-full bg-gray-600 led-glow-off transition-all duration-500 flex items-center justify-center mb-3">
+                                <div id="pinball-ledCore" class="w-12 h-12 rounded-full bg-gray-700 transition-all duration-300"></div>
+                            </div>
+                            <div id="pinball-ledStatus" class="text-xl font-bold text-gray-400">IDLE</div>
+                        </div>
+                    </div>
+                    <div class="bg-white bg-opacity-10 backdrop-blur-sm rounded-2xl p-6">
+                        <h3 class="text-lg font-semibold text-white mb-4">連線資訊</h3>
+                        <div class="space-y-3 text-sm">
+                            <div class="flex items-center justify-between"><span class="text-gray-300">狀態:</span><div class="flex items-center"><div id="pinball-connectionIndicator" class="connection-indicator disconnected"></div><span id="pinball-connectionStatus" class="text-red-400 font-medium">未連線</span></div></div>
+                            <div class="flex items-center justify-between"><span class="text-gray-300">壓力感測:</span><span id="pinball-lastLoadcellValue" class="text-purple-400 font-medium">-</span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="dino-game-wrapper" class="game-wrapper">
+        <button class="back-to-menu">返回選單</button>
+        <div id="mqtt-status">MQTT: 正在連接...</div>
+        <div id="dino-timer">TIME: 00:00</div>
+
+        <div id="preloader">
+            <div class="progress">
+                <div class="chart">
+                    <div id="game-load-progress" class="bar lime bar-0">
+                        <div class="face top"><div class="growing-bar"></div></div>
+                        <div class="face side-0"><div class="growing-bar"></div></div>
+                        <div class="face floor"><div class="growing-bar"></div></div>
+                        <div class="face side-a"></div>
+                        <div class="face side-b"></div>
+                        <div class="face side-1"><div class="growing-bar"></div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="chrome-no-internet">
+            <div class="poster"></div>
+            <h1>沒有網路連線</h1>
+            <div class="info">
+                <p>請嘗試以下方法：</p>
+                <ul>
+                    <li>檢查您的網路線、數據機和路由器。</li>
+                    <li>重新連線到Wi-Fi網路。</li>
+                    <li id="game-start" class="hidden">&laquo;開始遊戲&raquo;</li>
+                </ul>
+                <small>正在加載中</small>
+                <small id="game-load-progress-text">0%</small>
+            </div>
+        </div>
+
+        <div id="game-restart" class="hidden">
+            <h1>遊戲結束</h1>
+            <img src="media/repeat.png">
+        </div>
+        </div>
+
+
+    <div id="ai-chat-wrapper" class="game-wrapper" style="background-color: #1f2937;">
+        <button class="back-to-menu">返回選單 (回到管家模式)</button>
+        
+        <div class="w-full max-w-4xl h-[90vh] flex flex-col bg-gray-800 rounded-2xl shadow-2xl border border-gray-700 overflow-hidden mt-8">
+            <div class="p-6 bg-gray-900 border-b border-gray-700 flex items-center gap-4">
+                <div class="text-4xl bg-gray-800 p-2 rounded-full">🎙️</div>
+                <div>
+                    <h2 class="text-2xl font-bold text-white">台語聊天室</h2>
+                    <p class="text-sm text-green-400 flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-green-400 animate-pulse"></span>
+                        <span id="yating-status">對話紀錄模式</span>
+                    </p>
+                </div>
+            </div>
+            
+            <div id="chat-box" class="flex-1 overflow-y-auto p-8 flex flex-col gap-6 bg-gray-800">
+                <div class="message ai-msg">
+                    <div>你好！我是你的台語助理。<br>請按下方按鈕，或是使用麥克風跟我聊天！</div>
+                </div>
+            </div>
+
+            <div id="yating-controls" class="p-6 bg-gray-900 border-t border-gray-700">
+                <button id="record-btn" class="w-full max-w-lg mx-auto h-16 text-xl rounded-full border-none bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold shadow-lg shadow-emerald-500/30 hover:shadow-emerald-500/50 transition-all flex items-center justify-center transform hover:-translate-y-1">
+                    <span class="mr-3 text-2xl">🎤</span> 按住說話 / 拍手自動偵測
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="libs/three/three.min.js"></script>
+    <script src="libs/three/controls/OrbitControls.js"></script>
+    <script src="libs/three/helpers/CameraHelper.js"></script>
+    <script src="libs/three/loaders/OBJLoader.js"></script>
+    <script src="libs/vox/vox.min.js"></script>
+
+    <script src="libs/three/postprocessing/EffectComposer.js"></script>
+    <script src="libs/three/postprocessing/RenderPass.js"></script>
+    <script src="libs/three/postprocessing/ShaderPass.js"></script>
+    <script src="libs/three/shaders/CopyShader.js"></script>
+    <script src="libs/three/shaders/ConvolutionShader.js"></script>
+    <script src="libs/three/postprocessing/SAOPass.js"></script>
+    <script src="libs/three/shaders/SAOShader.js"></script>
+    <script src="libs/three/shaders/DepthLimitedBlurShader.js"></script>
+    <script src="libs/three/shaders/UnpackDepthRGBAShader.js"></script>
+
+    <script src="libs/nebula/three-nebula.js"></script>
+    <script src="libs/howler/howler.min.js"></script>
+
+    <script src="libs/visibly/visibly.js"></script>
+    <script src="js/config-low.js?patch=3x1"></script>
+    <script src="js/build.min.js?patch=3x1"></script>
+
+    <script>
+        // *** 設定後端 API ***
+        const BACKEND_API_URL = 'https://0lxskoyydvrjps5.mc1117.eu.org'; 
+
+        // [Base64 解碼輔助函式]
+        function base64ToArrayBuffer(base64) {
+            var binaryString = window.atob(base64);
+            var len = binaryString.length;
+            var bytes = new Uint8Array(len);
+            for (var i = 0; i < len; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        // --- 音效管理員 (遊戲音效) ---
+        const soundManager = {
+            isInitialized: false,
+            sounds: {},
+            async init() {
+                if (this.isInitialized || typeof Tone === 'undefined') return;
+                try {
+                    await Tone.start();
+                    console.log("Tone.js 音訊已準備就緒！");
+                    this.sounds.menuSelect = new Tone.Synth({ oscillator: { type: "sine" }, envelope: { attack: 0.01, decay: 0.1, sustain: 0, release: 0.1 } }).toDestination();
+                    this.sounds.rocketCharge = new Tone.Synth({ oscillator: { type: "sawtooth" }, envelope: { attack: 0.01, decay: 0.2, sustain: 0.1, release: 0.1 }, filter: { type: "lowpass", Q: 1, frequency: 400, rolloff: -12 }, }).toDestination();
+                    this.sounds.rocketFire = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.2 }, filter: { type: "lowpass", Q: 1, frequency: 3000 }, }).toDestination();
+                    this.sounds.rocketExplode = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.01, decay: 0.5, sustain: 0, release: 0.2 }, filter: { type: "lowpass", Q: 2, frequency: 1000 }, }).toDestination();
+                    this.sounds.ballHitPaddle = new Tone.Synth({ oscillator: { type: "triangle" }, envelope: { attack: 0.01, decay: 0.1, sustain: 0, release: 0.1 } }).toDestination();
+                    this.sounds.ballHitBrick = new Tone.MembraneSynth({ pitchDecay: 0.01, octaves: 4, envelope: { attack: 0.001, decay: 0.1, sustain: 0, release: 0.1 } }).toDestination();
+                    this.sounds.ballHitWall = new Tone.MembraneSynth({ pitchDecay: 0.1, octaves: 2, envelope: { attack: 0.01, decay: 0.05, sustain: 0, release: 0.1 } }).toDestination();
+                    this.sounds.levelWin = new Tone.Synth().toDestination();
+                    this.sounds.levelLose = new Tone.Synth().toDestination();
+                    this.sounds.gameStart = new Tone.Synth().toDestination();
+                    this.sounds.wakeUp = new Tone.PolySynth(Tone.Synth).toDestination();
+                    this.isInitialized = true;
+                } catch (e) { console.error("無法初始化音訊:", e); }
+            },
+            play(soundName) {
+                if (!this.isInitialized || !this.sounds[soundName]) return;
+                const now = Tone.now();
+                const sound = this.sounds[soundName];
+                try {
+                    switch (soundName) {
+                        case 'menuSelect': sound.triggerAttackRelease("C4", "8n", now); break;
+                        case 'rocketCharge': sound.triggerAttack("C2", now); sound.filter.frequency.setValueAtTime(400, now); sound.filter.frequency.linearRampToValueAtTime(1200, now + 0.2); sound.triggerRelease(now + 0.2); break;
+                        case 'rocketFire': sound.triggerAttack(now); break;
+                        case 'rocketExplode': sound.triggerAttack(now); break;
+                        case 'ballHitPaddle': sound.triggerAttackRelease("C4", "8n", now); break;
+                        case 'ballHitBrick': sound.triggerAttackRelease("G5", "8n", now); break;
+                        case 'ballHitWall': sound.triggerAttackRelease("C2", "8n", now); break;
+                        case 'levelWin': sound.triggerAttackRelease("C5", "8n", now); sound.triggerAttackRelease("E5", "8n", now + 0.2); sound.triggerAttackRelease("G5", "8n", now + 0.4); break;
+                        case 'levelLose': sound.triggerAttackRelease("C3", "4n", now); sound.triggerAttackRelease("B2", "4n", now + 0.3); break;
+                        case 'gameStart': sound.triggerAttackRelease("C4", "8n", now); sound.triggerAttackRelease("G4", "8n", now + 0.2); break;
+                        case 'wakeUp': sound.triggerAttackRelease(["C5", "E5"], "8n", now); break;
+                    }
+                } catch (e) { console.error(`播放失敗: ${soundName}`, e); }
+            }
+        };
+
+        // --- 音訊感測器 ---
+        const audioSensor = {
+            audioContext: null, analyser: null, microphone: null, javascriptNode: null,
+            lastClapTime: 0, clapThreshold: 0.6,
+            lastVoiceTime: 0, silenceThreshold: 0.05, silenceDuration: 1500, hasSpoken: false,
+            isClapEnabled: true,
+
+            async init() {
+                if (this.audioContext) return;
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    this.analyser = this.audioContext.createAnalyser();
+                    this.microphone = this.audioContext.createMediaStreamSource(stream);
+                    this.javascriptNode = this.audioContext.createScriptProcessor(2048, 1, 1);
+                    this.analyser.smoothingTimeConstant = 0.8; this.analyser.fftSize = 1024;
+                    this.microphone.connect(this.analyser);
+                    this.analyser.connect(this.javascriptNode);
+                    this.javascriptNode.connect(this.audioContext.destination);
+                    this.javascriptNode.onaudioprocess = () => this.processAudio();
+                } catch (e) { console.error("AudioSensor Error", e); }
+            },
+            
+            toggleClap() {
+                this.isClapEnabled = !this.isClapEnabled;
+                const indicator = document.getElementById('clap-indicator');
+                const text = document.getElementById('clap-text');
+                
+                if (this.isClapEnabled) {
+                    indicator.classList.replace('bg-red-500', 'bg-green-500');
+                    indicator.classList.add('shadow-[0_0_8px_#22c55e]');
+                    text.innerText = "拍手喚醒: ON";
+                    text.classList.replace('text-gray-500', 'text-gray-300');
+                } else {
+                    indicator.classList.replace('bg-green-500', 'bg-red-500');
+                    indicator.classList.remove('shadow-[0_0_8px_#22c55e]');
+                    text.innerText = "拍手喚醒: OFF";
+                    text.classList.replace('text-gray-300', 'text-gray-500');
+                }
+            },
+
+            processAudio() {
+                if (!this.analyser) return;
+                const array = new Uint8Array(this.analyser.frequencyBinCount);
+                this.analyser.getByteFrequencyData(array);
+                let maxVal = 0, values = 0;
+                for (let i = 0; i < array.length; i++) { values += array[i]; if (array[i] > maxVal) maxVal = array[i]; }
+                const normalizedMax = maxVal / 255; const normalizedVol = (values / array.length) / 255;
+
+                // 檢查 this.isClapEnabled 來決定是否啟用偵測
+                if (this.isClapEnabled && !yatingManager.isRecording && !yatingManager.isPlaying && !yatingManager.isProcessing && (gameManager.activeGame === null || gameManager.activeGame === 'ai-chat')) {
+                    if (normalizedMax > this.clapThreshold) {
+                        if (Date.now() - this.lastClapTime > 800) {
+                            this.lastClapTime = Date.now();
+                            this.handleClap();
+                        }
+                    }
+                }
+                if (yatingManager.isRecording) {
+                    if (normalizedVol > this.silenceThreshold) { 
+                        this.lastVoiceTime = Date.now(); 
+                        if (!this.hasSpoken) this.hasSpoken = true; 
+                    }
+                    if (this.hasSpoken && (Date.now() - this.lastVoiceTime > this.silenceDuration)) {
+                        yatingManager.stopAndSend(); 
+                        this.hasSpoken = false; 
+                    }
+                }
+            },
+            handleClap() {
+                soundManager.play('wakeUp');
+                yatingManager.startRecording();
+            },
+            suspend() { if(this.audioContext) this.audioContext.suspend(); },
+            resume() { if(this.audioContext) this.audioContext.resume(); }
+        };
+
+        // --- Yating 聊天室管理員 ---
+        const yatingManager = {
+            mediaRecorder: null, audioChunks: [], isRecording: false, isPlaying: false, isProcessing: false,
+            
+            ui: { 
+                visualizer: document.getElementById('ai-visualizer'), icon: document.getElementById('ai-icon'),
+                mainText: document.getElementById('ai-main-text'), subText: document.getElementById('ai-sub-text'),
+                chatBox: document.getElementById('chat-box'), btn: document.getElementById('record-btn'),
+                statusLabel: document.getElementById('yating-status')
+            },
+            init() {
+                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                    navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                        this.mediaRecorder = new MediaRecorder(stream);
+                        this.mediaRecorder.ondataavailable = e => this.audioChunks.push(e.data);
+                        this.mediaRecorder.onstop = () => this.sendAudio();
+                    }).catch((err) => { console.error("Mic Error", err); });
+                }
+                if(this.ui.btn) this.ui.btn.onclick = () => this.toggleRecording();
+            },
+            
+            unlock() {
+                const ctx = Tone.context.rawContext;
+                if (ctx.state === 'suspended') {
+                    ctx.resume();
+                }
+                const buffer = ctx.createBuffer(1, 1, 22050);
+                const source = ctx.createBufferSource();
+                source.buffer = buffer;
+                source.connect(ctx.destination);
+                source.start(0);
+                console.log("Audio Unlocked (Native Method)");
+            },
+            
+            toggleRecording() { 
+                this.unlock();
+                if(this.isRecording) this.stopAndSend(); else this.startRecording(); 
+            },
+            
+            startRecording() {
+                if (this.isRecording || this.isPlaying || this.isProcessing || !this.mediaRecorder) return;
+                this.audioChunks = []; this.mediaRecorder.start(); this.isRecording = true;
+                audioSensor.hasSpoken = false; audioSensor.lastVoiceTime = Date.now();
+                this.updateUI('listening');
+            },
+            stopAndSend() {
+                if (this.isRecording && this.mediaRecorder) { 
+                    this.mediaRecorder.stop(); 
+                    this.isRecording = false; 
+                    this.isProcessing = true;
+                    this.updateUI('thinking'); 
+                }
+            },
+            
+            async sendAudio() {
+                const blob = new Blob(this.audioChunks, { type: 'audio/webm' });
+                const formData = new FormData(); formData.append("file", blob);
+                try {
+                    const res = await fetch(`${BACKEND_API_URL}/process_audio`, { method: "POST", body: formData });
+                    const data = await res.json();
+                    this.isProcessing = false;
+                    if (data.status === "success") {
+                        if (gameManager.activeGame === null) {
+                            this.ui.mainText.innerText = data.ai_text;
+                            this.ui.subText.innerText = data.ai_tailo || "";
+                        }
+                        if (gameManager.activeGame === 'ai-chat') {
+                            this.addChatMsg("user-msg", data.user_text);
+                            this.addChatMsg("ai-msg", data.ai_text, data.ai_tailo);
+                        }
+                        
+                        if (data.audio_data) {
+                            this.playAudio(data.audio_data);
+                        } else { 
+                            this.updateUI('idle'); 
+                        }
+                    } else { 
+                        this.ui.mainText.innerText = "聽不清楚..."; 
+                        if (gameManager.activeGame === 'ai-chat') this.addChatMsg("ai-msg", "抱歉，我沒聽清楚。");
+                        this.updateUI('idle'); 
+                    }
+                } catch (e) { 
+                    this.isProcessing = false;
+                    this.ui.mainText.innerText = "連線錯誤"; 
+                    this.updateUI('idle'); 
+                }
+            },
+            
+            playAudio(base64Data) {
+                this.isPlaying = true; 
+                this.updateUI('speaking');
+                
+                const ctx = Tone.context.rawContext;
+                const arrayBuffer = base64ToArrayBuffer(base64Data);
+                
+                ctx.decodeAudioData(arrayBuffer, (buffer) => {
+                    const source = ctx.createBufferSource();
+                    source.buffer = buffer;
+                    source.connect(ctx.destination);
+                    source.start(0);
+                    
+                    source.onended = () => {
+                        this.isPlaying = false;
+                        this.updateUI('idle');
+                    };
+                }, (e) => {
+                    console.error("Decode error", e);
+                    this.isPlaying = false;
+                    this.updateUI('idle');
+                });
+            },
+
+            updateUI(state) {
+                this.ui.visualizer.className = '';
+                if(state==='idle'){ this.ui.visualizer.classList.add('ai-idle'); this.ui.icon.innerText="😴"; }
+                if(state==='listening'){ this.ui.visualizer.classList.add('ai-listening'); this.ui.icon.innerText="👂"; this.ui.mainText.innerText="聆聽中..."; }
+                if(state==='thinking'){ this.ui.visualizer.classList.add('ai-thinking'); this.ui.icon.innerText="🧠"; this.ui.mainText.innerText="思考中..."; }
+                if(state==='speaking'){ this.ui.visualizer.classList.add('ai-speaking'); this.ui.icon.innerText="🗣️"; }
+                
+                if(this.ui.statusLabel) {
+                    if(state==='idle') this.ui.statusLabel.innerText = "對話紀錄模式";
+                    if(state==='listening') this.ui.statusLabel.innerText = "正在聆聽...";
+                    if(state==='thinking') this.ui.statusLabel.innerText = "AI 思考中...";
+                    if(state==='speaking') this.ui.statusLabel.innerText = "AI 回應中...";
+                }
+
+                if(this.ui.btn) {
+                    if(state==='listening') { this.ui.btn.classList.add('recording'); this.ui.btn.innerHTML = `<span class="mr-2">👂</span> 聆聽中...`; }
+                    else { this.ui.btn.classList.remove('recording'); this.ui.btn.innerHTML = `<span class="mr-2">🎤</span> 按住說話 / 拍手自動偵測`; }
+                }
+            },
+            addChatMsg(cls, text, sub) {
+                if(!this.ui.chatBox) return;
+                const d = document.createElement('div'); d.className = `message ${cls}`;
+                d.innerHTML = `<div>${text}</div>` + (sub ? `<div class="tailo">${sub}</div>` : "");
+                this.ui.chatBox.appendChild(d); this.ui.chatBox.scrollTop = this.ui.chatBox.scrollHeight;
+            }
+        };
+
+        // --- 主遊戲管理器 ---
+        const gameManager = {
+            activeGame: null, loopId: null, eventListeners: [], mqttClient: null, menuMqttClient: null, menuSelection: 0, gameCards: [],
+            cleanup: null,
+
+            initMenu() {
+                this.gameCards = [
+                    document.getElementById('start-rocket-game'),
+                    document.getElementById('start-pinball-game'),
+                    document.getElementById('start-dino-game'), // 新增 Dino
+                    document.getElementById('start-ai-game')
+                ];
+                if(this.gameCards[0]) {
+                    this.updateMenuSelection();
+                    this.setupMenuMQTT();
+                    audioSensor.init().then(() => audioSensor.resume());
+                } else {
+                    console.error("無法初始化選單：找不到遊戲卡片元素");
+                }
+            },
+            updateMenuSelection() {
+                this.gameCards.forEach((card, index) => {
+                    if (index === this.menuSelection) card.classList.add('selected-game');
+                    else card.classList.remove('selected-game');
+                });
+            },
+            setupMenuMQTT() {
+                if (this.menuMqttClient && this.menuMqttClient.connected) return;
+                
+                const mqttWebSocketUrl = 'wss://192.168.0.141:9002'; 
+                const mqttPressureTopic = 'RadioRingCon77/LOADCELL';
+                const mqttAngleTopic = 'RadioRingCon77/mpu6050/angleXYZ';
+                let lastMoveTime = 0;
+                try {
+                    const client = mqtt.connect(mqttWebSocketUrl, { 
+                        clientId: 'mqtt_menu_' + Math.random().toString(16).substr(2, 8),
+                        reconnectPeriod: 1000,
+                        rejectUnauthorized: false
+                    });
+                    this.menuMqttClient = client;
+                    client.on('connect', () => { console.log('Menu MQTT connected.'); client.subscribe([mqttPressureTopic, mqttAngleTopic]); });
+                    client.on('message', (topic, message) => {
+                        const now = Date.now();
+                        if (now - lastMoveTime < 300) return;
+                        if (this.activeGame !== null) return; 
+                        
+                        const messageStr = message.toString();
+                        if (topic === mqttAngleTopic) {
+                            const count = this.gameCards.length;
+                            if (messageStr.toLowerCase() === 'right') { this.menuSelection = (this.menuSelection + 1) % count; this.updateMenuSelection(); lastMoveTime = now; } 
+                            else if (messageStr.toLowerCase() === 'left') { this.menuSelection = (this.menuSelection - 1 + count) % count; this.updateMenuSelection(); lastMoveTime = now; }
+                        } else if (topic === mqttPressureTopic) {
+                            if (parseInt(messageStr, 10) >= 1000) { this.gameCards[this.menuSelection].click(); lastMoveTime = now; }
+                        }
+                    });
+                } catch(e) { console.error("Menu MQTT Error:", e); }
+            },
+            startGame(gameName) {
+                if (this.menuMqttClient) { this.menuMqttClient.end(true); this.menuMqttClient = null; }
+                this.stopCurrentGame();
+                document.getElementById('selection-menu').style.display = 'none';
+                
+                // 進入遊戲時暫停麥克風監聽
+                audioSensor.suspend();
+
+                if (gameName === 'rocket') {
+                    document.getElementById('rocket-game-wrapper').style.display = 'flex';
+                    this.activeGame = 'rocket'; launchRocketGame();
+                } else if (gameName === 'pinball') {
+                    document.getElementById('pinball-game-wrapper').style.display = 'flex';
+                    this.activeGame = 'pinball'; launchPinballGame();
+                } else if (gameName === 'dino') {
+                    // [關鍵] 這裡不手動設定 display，讓 launchDinoGame 去處理
+                    this.activeGame = 'dino'; 
+                    launchDinoGame();
+                } else if (gameName === 'ai-chat') {
+                    audioSensor.resume();
+                    document.getElementById('ai-chat-wrapper').style.display = 'flex';
+                    this.activeGame = 'ai-chat';
+                    yatingManager.init();
+                }
+            },
+            stopCurrentGame() {
+                if (this.loopId) { cancelAnimationFrame(this.loopId); this.loopId = null; }
+                if (this.cleanup) { this.cleanup(); this.cleanup = null; }
+                this.eventListeners.forEach(({ target, type, listener }) => { target.removeEventListener(type, listener); });
+                this.eventListeners = [];
+                if (this.mqttClient && this.mqttClient.connected) { this.mqttClient.end(true); this.mqttClient = null; }
+                if (this.menuMqttClient && this.menuMqttClient.connected) { this.menuMqttClient.end(true); this.menuMqttClient = null; }
+                
+                document.querySelectorAll('.game-wrapper').forEach(el => el.style.display = 'none');
+                
+                if (yatingManager.isRecording && yatingManager.mediaRecorder) {
+                    yatingManager.mediaRecorder.stop();
+                    yatingManager.isRecording = false;
+                    const btn = document.getElementById('record-btn');
+                    if(btn) { btn.classList.remove('recording'); btn.innerHTML = `<span class="mr-2">🎤</span> 按住說話 / 拍手自動偵測`; }
+                }
+                
+                this.activeGame = null;
+            },
+            showMenu() {
+                this.stopCurrentGame();
+                document.getElementById('selection-menu').style.display = 'flex';
+                this.initMenu();
+            },
+            addManagedListener(target, type, listener) {
+                target.addEventListener(type, listener);
+                this.eventListeners.push({ target, type, listener });
+            }
+        };
+
+        // --- 遊戲 1: 憤怒火箭 ---
+        function launchRocketGame() {
+            // (程式碼與原檔案相同，為節省空間僅保留架構，實際內容請參照原檔)
+            const canvas = document.getElementById('rocket-gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const container = document.getElementById('rocket-game-container');
+            // ... 變數定義 ...
+             canvas.width = 1000; canvas.height = 570;
+            const resize = () => {
+                const rect = container.getBoundingClientRect();
+                if(rect.width > 0) { canvas.width = rect.width; canvas.height = rect.height; }
+            };
+            window.addEventListener('resize', resize);
+            setTimeout(resize, 50);
+
+            // ... (省略中間詳細邏輯，保持原樣) ...
+             const mqttWebSocketUrl = 'wss://192.168.0.141:9002';
+            const mqttPressureTopic = 'RadioRingCon77/LOADCELL';
+            const mqttAngleTopic = 'RadioRingCon77/mpu6050/angleXYZ';
+            const scoreDisplay = document.getElementById('rocket-score');
+            const levelDisplay = document.getElementById('rocket-level-display');
+            const rocketsLeftDisplay = document.getElementById('rocket-rockets-left');
+            const angleDisplay = document.getElementById('rocket-angle-display');
+            const timerDisplay = document.getElementById('rocket-timer');
+            const messageModal = document.getElementById('rocket-message-modal');
+            const messageTitle = document.getElementById('rocket-message-title');
+            const messageScore = document.getElementById('rocket-message-score');
+            const messageRating = document.getElementById('rocket-message-rating'); 
+            const actionButton = document.getElementById('rocket-action-button');
+            const mqttStatusDisplay = document.getElementById('rocket-mqtt-status');
+            let pressureValue = -825;
+            // ...
+            let score = 0, gameState = 'ready', keys = {}, currentLevel = 0, power = 0;
+            let blocks = [], particles = [], backgroundStars = [], rocketsLeft = 0;
+            let startTime = 0, timerInterval = null, canMqttAction = true, lastPressureValue = -825;
+             gameManager.cleanup = () => {
+                window.removeEventListener('resize', resize);
+                if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+            };
+            // ... Launcher, Rocket, Block, Level definitions ...
+            let launcher = { x: 80, y: 500, width: 120, height: 45, angle: -15 };
+            let rocket = { x: 0, y: 0, width: 25, height: 10, vx: 0, vy: 0 };
+            const BLOCK_TYPE = { WOOD: { color: '#a1662f', stroke: '#693f19', hp: 1, score: 500 }, STONE: { color: '#8d99ae', stroke: '#5e6a7e', hp: 3, score: 1000 }, TARGET: { color: '#52b788', stroke: '#2d6a4f', hp: 1, score: 5000 } };
+            const levels = [ { rockets: 7, layout: [ { type: 'TARGET', x: -250, y: -120, w: 60, h: 60 }, { type: 'WOOD',   x: -400, y: -120, w: 60, h: 60 }, { type: 'WOOD',   x: -250, y: -180, w: 60, h: 60 }, { type: 'TARGET', x: -400, y: -180, w: 60, h: 60 }, { type: 'WOOD',   x: -250, y: -240, w: 60, h: 60 }, { type: 'STONE',  x: -400, y: -270, w: 210, h: 30 } ] }, { rockets: 7, layout: [ { type: 'WOOD',   x: -420, y: -90,  w: 180, h: 30 }, { type: 'TARGET', x: -300, y: -150, w: 60,  h: 60 }, { type: 'STONE',  x: -300, y: -210, w: 60,  h: 60 }, { type: 'WOOD',   x: -300, y: -270, w: 60,  h: 60 }, { type: 'WOOD',   x: -300, y: -310, w: 60,  h: 40 }, { type: 'TARGET', x: -300, y: -370, w: 60,  h: 60 } ] }, ];
+            
+            const updateUI = () => { scoreDisplay.textContent = `分數: ${score}`; levelDisplay.textContent = `關卡: ${currentLevel + 1}`; rocketsLeftDisplay.textContent = `🚀 剩餘火箭: ${rocketsLeft}`; angleDisplay.textContent = `角度: ${-Math.round(launcher.angle)}°`; };
+            const setupMQTT = () => { mqttStatusDisplay.textContent = 'MQTT: 連線中...'; const client = mqtt.connect(mqttWebSocketUrl, { reconnectPeriod: 1000 }); gameManager.mqttClient = client; client.on('connect', () => { mqttStatusDisplay.textContent = 'MQTT: 已連線'; mqttStatusDisplay.style.color = '#70e000'; client.subscribe([mqttPressureTopic, mqttAngleTopic]); }); client.on('message', (msgTopic, message) => { if(gameManager.activeGame !== 'rocket') return; const messageString = message.toString(); if (msgTopic === mqttPressureTopic) { const value = parseFloat(messageString); if (!isNaN(value)) { pressureValue = value; if (client.connected) mqttStatusDisplay.textContent = `壓力: ${pressureValue.toFixed(0)}`; if (gameState === 'end' && pressureValue <= -1000 && canMqttAction) { actionButton.click(); canMqttAction = false; setTimeout(() => { canMqttAction = true; }, 1000); } } } else if (msgTopic === mqttAngleTopic) { if (gameState === 'ready' || gameState === 'charging') { if (messageString === 'up') launcher.angle = Math.max(-90, launcher.angle - 5); else if (messageString === 'down') launcher.angle = Math.min(0, launcher.angle + 5); updateUI(); } } }); };
+            const createStars = () => { backgroundStars = []; for(let i=0; i<100; i++){ backgroundStars.push({ x: Math.random() * canvas.width, y: Math.random() * (canvas.height - 100), radius: Math.random() * 1.5 }); } };
+            const updateTimer = () => { const elapsedSeconds = Math.floor((Date.now() - startTime) / 1000); const minutes = Math.floor(elapsedSeconds / 60).toString().padStart(2, '0'); const seconds = (elapsedSeconds % 60).toString().padStart(2, '0'); timerDisplay.textContent = `時間: ${minutes}:${seconds}`; };
+            const setupLevel = (levelIndex) => { if (levelIndex >= levels.length) return; const levelData = levels[levelIndex]; score = (levelIndex === 0) ? 0 : score; rocketsLeft = levelData.rockets; gameState = 'ready'; messageModal.style.display = 'none'; blocks = []; launcher.y = canvas.height - 80; levelData.layout.forEach(b => { blocks.push({ x: canvas.width + b.x, y: canvas.height + b.y, width: b.w, height: b.h, type: BLOCK_TYPE[b.type], hp: BLOCK_TYPE[b.type].hp, vy: 0 }); }); if (timerInterval) clearInterval(timerInterval); startTime = Date.now(); timerDisplay.textContent = '時間: 00:00'; timerInterval = setInterval(updateTimer, 1000); updateUI(); };
+            
+            // ... Draw functions (background, ground, launcher, rocket, blocks, powerbar, particles) ...
+            const drawBackground = () => { ctx.fillStyle = 'rgba(255, 255, 255, 0.8)'; backgroundStars.forEach(star => { ctx.beginPath(); ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2); ctx.fill(); }); };
+            const drawGround = () => { const groundHeight = 60; ctx.fillStyle = '#134611'; ctx.fillRect(0, canvas.height - groundHeight, canvas.width, groundHeight); ctx.fillStyle = '#3e8914'; ctx.fillRect(0, canvas.height - groundHeight, canvas.width, 10); };
+            const drawLauncher = () => { ctx.save(); ctx.translate(launcher.x, launcher.y); ctx.rotate(launcher.angle * Math.PI / 180); ctx.fillStyle = '#4a4e69'; ctx.fillRect(0, -launcher.height / 2, launcher.width, launcher.height); ctx.fillStyle = '#22223b'; ctx.fillRect(launcher.width - 15, -launcher.height / 2, 15, launcher.height); ctx.restore(); ctx.fillStyle = '#9a8c98'; ctx.beginPath(); ctx.arc(launcher.x, launcher.y + 15, 45, Math.PI, 0); ctx.fill(); };
+            const drawRocket = () => { ctx.save(); ctx.translate(rocket.x, rocket.y); const angle = Math.atan2(rocket.vy, rocket.vx); ctx.rotate(angle); const flameSize = Math.random() * 15 + 10; ctx.fillStyle = Math.random() < 0.5 ? 'orange' : 'yellow'; ctx.beginPath(); ctx.moveTo(-rocket.width / 2, 0); ctx.lineTo(-rocket.width / 2 - flameSize, -rocket.height / 2); ctx.lineTo(-rocket.width / 2 - flameSize, rocket.height / 2); ctx.closePath(); ctx.fill(); ctx.fillStyle = '#e0e1dd'; ctx.fillRect(-rocket.width/2, -rocket.height/2, rocket.width, rocket.height); ctx.fillStyle = '#fca311'; ctx.beginPath(); ctx.moveTo(rocket.width / 2, -rocket.height / 2); ctx.lineTo(rocket.width / 2 + 10, 0); ctx.lineTo(rocket.width / 2, rocket.height / 2); ctx.closePath(); ctx.fill(); ctx.restore(); };
+            const drawBlocks = () => { blocks.forEach(block => { ctx.fillStyle = block.type.color; ctx.strokeStyle = block.type.stroke; ctx.lineWidth = 4; ctx.fillRect(block.x, block.y, block.width, block.height); ctx.strokeRect(block.x, block.y, block.width, block.height); if(block.type === BLOCK_TYPE.WOOD){ ctx.strokeStyle = 'rgba(0,0,0,0.2)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(block.x + 10, block.y); ctx.lineTo(block.x + 10, block.y + block.height); ctx.moveTo(block.x + block.width - 15, block.y); ctx.lineTo(block.x + block.width - 15, block.y + block.height); ctx.stroke(); } }); };
+            const drawPowerBar = () => { const barX = launcher.x + 140, barY = launcher.y - 150, barWidth = 25, barHeight = 120; ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(barX, barY, barWidth, barHeight); const powerHeight = (power / 100) * barHeight; ctx.fillStyle = `hsl(${(1 - power / 100) * 120}, 100%, 50%)`; ctx.fillRect(barX, barY + barHeight - powerHeight, barWidth, powerHeight); ctx.strokeStyle = 'white'; ctx.lineWidth = 2; ctx.strokeRect(barX, barY, barWidth, barHeight); };
+            const drawParticles = () => { particles.forEach(p => { ctx.fillStyle = `rgba(${p.r}, ${p.g}, ${p.b}, ${p.alpha})`; ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill(); }); };
+            const draw = () => { ctx.clearRect(0, 0, canvas.width, canvas.height); drawBackground(); drawGround(); drawLauncher(); if (gameState === 'flying') drawRocket(); drawBlocks(); drawParticles(); if (gameState === 'charging') drawPowerBar(); };
+            
+            // ... Logic functions ...
+            const updateBlocks = () => { const groundY = canvas.height - 60, stabilityThreshold = 0.5; for (let i = 0; i < 2; i++) { blocks.forEach(block => { let isSupported = false; if (block.y + block.height >= groundY) { isSupported = true; block.y = groundY - block.height; } else { blocks.forEach(other => { if (block === other) return; const horizontalOverlap = block.x < other.x + other.width && block.x + block.width > other.x; const verticalProximity = (block.y + block.height >= other.y) && (block.y + block.height <= other.y + 10); if (horizontalOverlap && verticalProximity) { isSupported = true; block.y = other.y - block.height; } }); } if (isSupported) { if (Math.abs(block.vy) < stabilityThreshold) block.vy = 0; else block.vy *= -0.1; } else { block.vy += 0.2 / 2; } }); blocks.forEach(block => { block.y += block.vy; }); } };
+            const createExplosion = (x, y, color) => { soundManager.play('rocketExplode'); const hex = color.replace('#', ''); const r = parseInt(hex.substring(0,2), 16), g = parseInt(hex.substring(2,4), 16), b = parseInt(hex.substring(4,6), 16); for (let i = 0; i < 30; i++) { particles.push({ x: x, y: y, vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 6, radius: Math.random() * 3 + 1, r: r, g: g, b: b, alpha: 1 }); } };
+            const resetForNextShot = () => { if (gameState === 'end') return; setTimeout(() => { if (gameState !== 'end') gameState = 'ready'; updateUI(); }, 500); };
+            const fireRocket = () => { if (gameState !== 'charging' || rocketsLeft <= 0 || power < 5) return; soundManager.play('rocketFire'); const angleRad = launcher.angle * Math.PI / 180, launchPower = (power / 100) * 28 + 5; rocket.x = launcher.x + Math.cos(angleRad) * launcher.width; rocket.y = launcher.y + Math.sin(angleRad) * launcher.width; rocket.vx = Math.cos(angleRad) * launchPower; rocket.vy = Math.sin(angleRad) * launchPower; power = 0; rocketsLeft--; gameState = 'flying'; updateUI(); };
+            const showEndMessage = (isWin) => { clearInterval(timerInterval); const elapsedSeconds = Math.floor((Date.now() - startTime) / 1000); if (isWin) { soundManager.play('levelWin'); const calculatedScore = ((120 - elapsedSeconds) / 60) * 100; const ratingScore = Math.max(0, Math.min(100, calculatedScore)); messageRating.textContent = `過關評分: ${ratingScore.toFixed(1)}`; messageRating.style.display = 'block'; if (currentLevel < levels.length - 1) { messageTitle.textContent = '關卡通過！'; actionButton.textContent = '下一關'; } else { messageTitle.textContent = '恭喜全破！'; actionButton.textContent = '重新遊玩'; } messageTitle.style.color = '#70e000'; } else { soundManager.play('levelLose'); messageRating.style.display = 'none'; messageTitle.textContent = '遊戲結束'; messageTitle.style.color = '#ef233c'; actionButton.textContent = '重新開始'; } messageScore.textContent = `你的總分: ${score}`; messageModal.style.display = 'flex'; };
+            const checkGameEnd = () => { if (gameState === 'end') return; const targetsLeft = blocks.some(b => b.type === BLOCK_TYPE.TARGET); if (!targetsLeft) { gameState = 'end'; score += rocketsLeft * 10000; showEndMessage(true); } else if (rocketsLeft <= 0 && gameState === 'ready') { gameState = 'end'; showEndMessage(false); } };
+            const updateParticles = () => { for(let i = particles.length - 1; i >= 0; i--){ let p = particles[i]; p.x += p.vx; p.y += p.vy; p.alpha -= 0.02; if(p.alpha <= 0) particles.splice(i, 1); } };
+            const update = () => { if (gameState === 'end' && pressureValue < -1000 && lastPressureValue >= -1000) actionButton.click(); const pressureStartThreshold = 850, pressureReleaseThreshold = 850, maxPressure = 3000; if ((pressureValue > pressureStartThreshold || keys[' ']) && gameState === 'ready' && rocketsLeft > 0) { gameState = 'charging'; soundManager.play('rocketCharge'); lastChargeTickTime = Date.now(); } if (gameState === 'ready' || gameState === 'charging') { if (keys['ArrowUp'] && launcher.angle > -90) launcher.angle -= 1; if (keys['ArrowDown'] && launcher.angle < 0) launcher.angle += 1; } if (gameState === 'charging') { const now = Date.now(); if (pressureValue > lastPressureValue && pressureValue > pressureStartThreshold) { let chargeSpeed; const pressureRatio = Math.min(pressureValue / maxPressure, 1.0); chargeSpeed = 1.0 + (pressureRatio * pressureRatio) * 8.0; if (pressureValue > 1000) chargeSpeed *= 2.5; power = Math.min(100, power + chargeSpeed); lastChargeTickTime = now; } else if (pressureValue > pressureStartThreshold) { if (now - lastChargeTickTime >= 1000) { const holdChargeRatePerSecond = 15; const pressureRatio = Math.min(pressureValue / maxPressure, 1.0); power = Math.min(100, power + pressureRatio * holdChargeRatePerSecond); lastChargeTickTime = now; } } else if (keys[' ']) { power = Math.min(100, power + 2.5); } if (pressureValue < pressureReleaseThreshold && power > 5) fireRocket(); } if (gameState === 'flying') { rocket.vy += 0.2; rocket.x += rocket.vx; rocket.y += rocket.vy; if (rocket.x > canvas.width || rocket.x < 0 || rocket.y > canvas.height - 60) { createExplosion(rocket.x, rocket.y, '#134611'); resetForNextShot(); return; } for (let i = blocks.length - 1; i >= 0; i--) { let block = blocks[i]; if (rocket.x > block.x && rocket.x < block.x + block.width && rocket.y > block.y && rocket.y < block.y + block.height) { block.hp -= 1; createExplosion(rocket.x, rocket.y, block.type.color); if (block.hp <= 0) { score += block.type.score; blocks.splice(i, 1); } resetForNextShot(); return; } } } if (gameState !== 'end') updateBlocks(); updateParticles(); checkGameEnd(); updateUI(); lastPressureValue = pressureValue; };
+
+            const handleKeyDown = (e) => { if (gameState === 'end') return; keys[e.key] = true; if (e.key === ' ' && gameState === 'ready') { gameState = 'charging'; soundManager.play('rocketCharge'); } };
+            const handleKeyUp = (e) => { if (gameState === 'end' && e.key !== 'Enter') return; keys[e.key] = false; if (e.key === ' ' && pressureValue < 850 ) fireRocket(); if (e.key === 'Enter' && gameState === 'end') actionButton.click(); };
+            const handleActionClick = () => { soundManager.play('gameStart'); const targetsLeft = blocks.some(b => b.type === BLOCK_TYPE.TARGET); if (!targetsLeft && currentLevel < levels.length - 1) { currentLevel++; setupLevel(currentLevel); } else { if(!targetsLeft && currentLevel >= levels.length -1) currentLevel = 0; setupLevel(currentLevel); } };
+            
+            const gameLoop = () => { if(gameManager.activeGame !== 'rocket') return; update(); draw(); gameManager.loopId = requestAnimationFrame(gameLoop); };
+            
+            gameManager.addManagedListener(window, 'keydown', handleKeyDown); gameManager.addManagedListener(window, 'keyup', handleKeyUp); actionButton.addEventListener('click', handleActionClick);
+            createStars(); setupLevel(currentLevel); setupMQTT(); gameLoop();
+        }
+
+        // --- 遊戲 2: 彈珠彈射 ---
+        function launchPinballGame() {
+            // (程式碼與原檔案相同，為節省空間僅保留架構，實際內容請參照原檔)
+            const broker = 'wss://192.168.0.141:9002';
+            const moveTopic = 'RadioRingCon77/mpu6050/angleXYZ';
+            const loadcellTopic = 'RadioRingCon77/LOADCELL';
+            const canvas = document.getElementById('pinball-gameCanvas');
+            const ctx = canvas.getContext('2d');
+            // ... iPad fix ...
+            const resize = () => { if (canvas.clientWidth === 0) { canvas.style.width = '100%'; canvas.width = canvas.parentElement.clientWidth; canvas.height = canvas.width * 0.66; } else { canvas.width = canvas.clientWidth; canvas.height = canvas.clientHeight; } };
+            window.addEventListener('resize', resize); setTimeout(resize, 50);
+            
+            gameManager.cleanup = () => { window.removeEventListener('resize', resize); if (timerInterval) { clearInterval(timerInterval); timerInterval = null; } };
+
+            let gameRunning = false, score = 0, lives = 3, currentLevel = 1, gameWon = false;
+            const SCORE_PER_LEVEL = 100;
+            let timerInterval = null, levelStartTime = 0, movementTimeout = null;
+            // ... UI Elements ...
+             const timerElement = document.getElementById('pinball-timer'); const ratingElement = document.getElementById('pinball-rating'); const scoreElement = document.getElementById('pinball-score'); const livesElement = document.getElementById('pinball-lives'); const startBtn = document.getElementById('pinball-startBtn'); const resetBtn = document.getElementById('pinball-resetBtn'); const ledLight = document.getElementById('pinball-ledLight'); const ledCore = document.getElementById('pinball-ledCore'); const ledStatus = document.getElementById('pinball-ledStatus'); const connectionIndicator = document.getElementById('pinball-connectionIndicator'); const connectionStatus = document.getElementById('pinball-connectionStatus'); const lastLoadcellValue = document.getElementById('pinball-lastLoadcellValue');
+            const ball = { x: canvas.width / 2, y: canvas.height - 50, dx: 3, dy: -2, radius: 8 };
+            const initialPaddleWidth = canvas.width / 2;
+            const paddle = { x: canvas.width / 2 - initialPaddleWidth / 2, y: canvas.height - 20, width: initialPaddleWidth, height: 15, keyboardSpeed: 15, mqttSpeed: 25, speed: 15, moving: 0 };
+            const bricks = [];
+            const brickRows = 5, brickCols = 10, brickWidth = 55, brickHeight = 20, brickPadding = 3, brickOffsetTop = 50, brickOffsetLeft = 15;
+            
+            const calculateRating = (t) => { if (t >= 120) return 0; const ratingScore = ((120 - t) / 90) * 100; return Math.min(100, Math.round(ratingScore)); };
+            const initBricks = () => { bricks.length = 0; const colors = ['#ff6b6b', '#4ecdc4', '#45b7d1', '#96ceb4', '#feca57']; for (let r = 0; r < brickRows; r++) { for (let c = 0; c < brickCols; c++) { bricks.push({ x: c * (brickWidth + brickPadding) + brickOffsetLeft, y: r * (brickHeight + brickPadding) + brickOffsetTop, width: brickWidth, height: brickHeight, visible: true, color: colors[r], points: 10 }); } } };
+            const updateLEDStatus = (state) => { if (state === 'right') { ledLight.className = 'w-20 h-20 mx-auto rounded-full bg-red-500 led-glow-on transition-all duration-500 flex items-center justify-center'; ledCore.className = 'w-12 h-12 rounded-full bg-red-300 transition-all duration-300'; ledStatus.textContent = 'RIGHT'; ledStatus.className = 'text-xl font-bold text-red-400'; } else if (state === 'left') { ledLight.className = 'w-20 h-20 mx-auto rounded-full bg-blue-500 led-glow-on transition-all duration-500 flex items-center justify-center'; ledCore.className = 'w-12 h-12 rounded-full bg-blue-300 transition-all duration-300'; ledStatus.textContent = 'LEFT'; ledStatus.className = 'text-xl font-bold text-blue-400'; } else { ledLight.className = 'w-20 h-20 mx-auto rounded-full bg-gray-600 led-glow-off transition-all duration-500 flex items-center justify-center'; ledCore.className = 'w-12 h-12 rounded-full bg-gray-700 transition-all duration-300'; ledStatus.textContent = 'IDLE'; ledStatus.className = 'text-xl font-bold text-gray-400'; } };
+            const updateConnectionStatus = (connected) => { connectionIndicator.className = connected ? 'connection-indicator connected' : 'connection-indicator disconnected'; connectionStatus.textContent = connected ? '已連線' : '未連線'; connectionStatus.className = connected ? 'text-green-400 font-medium' : 'text-red-400 font-medium'; };
+            const connectMQTT = () => { try { const client = mqtt.connect(broker, { clientId: 'mqtt_game_' + Math.random().toString(16).substr(2, 8), clean: true, connectTimeout: 4000, reconnectPeriod: 1000 }); gameManager.mqttClient = client; client.on('connect', () => { updateConnectionStatus(true); client.subscribe(moveTopic); client.subscribe(loadcellTopic); }); client.on('error', (error) => { updateConnectionStatus(false); }); client.on('close', () => updateConnectionStatus(false)); client.on('message', (receivedTopic, message) => { if (receivedTopic === moveTopic) { const messageStr = message.toString().toLowerCase(); clearTimeout(movementTimeout); paddle.speed = paddle.mqttSpeed; if (messageStr === 'right') { updateLEDStatus('right'); paddle.moving = 1; } else if (messageStr === 'left') { updateLEDStatus('left'); paddle.moving = -1; } movementTimeout = setTimeout(() => { paddle.moving = 0; updateLEDStatus('idle'); paddle.speed = paddle.keyboardSpeed; }, 100); } else if (receivedTopic === loadcellTopic) { const loadCellValue = parseInt(message.toString(), 10); lastLoadcellValue.textContent = loadCellValue; if (startBtn.disabled) return; const currentButtonState = startBtn.textContent; if (currentButtonState === '開始遊戲' && loadCellValue >= 1000) { startBtn.onclick(); } else if ((currentButtonState === '繼續下一關' || currentButtonState === '重新開始' || currentButtonState === '再次挑戰') && loadCellValue <= -1000) { startBtn.onclick(); } } }); } catch (error) { console.error('MQTT Fail:', error); } };
+            const drawBall = () => { ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 10; ctx.closePath(); ctx.shadowBlur = 0; };
+            const drawPaddle = () => { ctx.fillStyle = (paddle.moving !== 0) ? (paddle.moving > 0 ? '#ff4444' : '#4ecdc4') : '#9ca3af'; ctx.fillRect(paddle.x, paddle.y, paddle.width, paddle.height); if (paddle.moving !== 0) { ctx.shadowColor = (paddle.moving > 0 ? '#ff4444' : '#4ecdc4'); ctx.shadowBlur = 15; ctx.fillRect(paddle.x, paddle.y, paddle.width, paddle.height); ctx.shadowBlur = 0; } };
+            const drawBricks = () => { bricks.forEach(brick => { if (brick.visible) { ctx.fillStyle = brick.color; ctx.fillRect(brick.x, brick.y, brick.width, brick.height); ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)'; ctx.lineWidth = 1; ctx.strokeRect(brick.x, brick.y, brick.width, brick.height); } }); };
+            const checkCollisions = () => { if (ball.x + ball.dx > canvas.width - ball.radius || ball.x + ball.dx < ball.radius) { ball.dx = -ball.dx; soundManager.play('ballHitWall'); } if (ball.y + ball.dy < ball.radius) { ball.dy = -ball.dy; soundManager.play('ballHitWall'); } if (ball.y + ball.dy > paddle.y - ball.radius && ball.x > paddle.x && ball.x < paddle.x + paddle.width) { let hitPos = (ball.x - (paddle.x + paddle.width / 2)) / (paddle.width / 2); ball.dx = hitPos * 5; ball.dy = -Math.abs(ball.dy); soundManager.play('ballHitPaddle'); } for (let brick of bricks) { if (brick.visible && ball.x > brick.x && ball.x < brick.x + brick.width && ball.y > brick.y && ball.y < brick.y + brick.height) { ball.dy = -ball.dy; brick.visible = false; score += brick.points; scoreElement.textContent = score; soundManager.play('ballHitBrick'); if (!gameWon && score >= SCORE_PER_LEVEL) { if (currentLevel < 3) levelUp(); else finalWin(); return; } break; } } if (ball.y + ball.dy > canvas.height) { lives--; livesElement.textContent = lives; if (lives <= 0) { gameOver(); } else { soundManager.play('levelLose'); resetBall(); } } };
+            const resetBall = () => { ball.x = canvas.width / 2; ball.y = canvas.height - 50; ball.dx = 3 * (Math.random() > 0.5 ? 1 : -1); ball.dy = -2; };
+            const update = () => { if (paddle.moving === 1 && paddle.x < canvas.width - paddle.width) paddle.x += paddle.speed; else if (paddle.moving === -1 && paddle.x > 0) paddle.x -= paddle.speed; if (!gameRunning) return; ball.x += ball.dx; ball.y += ball.dy; checkCollisions(); };
+            const draw = () => { ctx.clearRect(0, 0, canvas.width, canvas.height); drawBall(); drawPaddle(); drawBricks(); if (!gameRunning) { ctx.fillStyle = 'rgba(0, 0, 0, 0.7)'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#ffffff'; ctx.font = '24px "Noto Sans TC"'; ctx.textAlign = 'center'; if (lives <= 0) { ctx.fillText('遊戲結束！', canvas.width / 2, canvas.height / 2 - 15); ctx.font = '18px "Noto Sans TC"'; ctx.fillText(`最終分數: ${score}`, canvas.width / 2, canvas.height / 2 + 20); } else if (gameWon) { ctx.fillText('恭喜！已完成所有關卡！', canvas.width / 2, canvas.height / 2 - 15); ctx.font = '18px "Noto Sans TC"'; ctx.fillText(`最終分數: ${score}`, canvas.width / 2, canvas.height / 2 + 20); } else if (startBtn.textContent === '繼續下一關') { ctx.fillText(`第 ${currentLevel - 1} 關完成！`, canvas.width / 2, canvas.height / 2 - 15); ctx.font = '18px "Noto Sans TC"'; ctx.fillText(`拉開進入下一關 (<-1000)`, canvas.width / 2, canvas.height / 2 + 20); } else { ctx.fillText('按壓開始遊戲 (>1000)', canvas.width / 2, canvas.height / 2); } } };
+            const updateTimer = () => { const seconds = Math.floor((Date.now() - levelStartTime) / 1000); timerElement.textContent = seconds; };
+            const startTimer = () => { clearInterval(timerInterval); levelStartTime = Date.now(); timerInterval = setInterval(updateTimer, 1000); };
+            const stopTimer = () => { clearInterval(timerInterval); };
+            const startGame = () => { if (!gameRunning && lives > 0) { soundManager.play('gameStart'); gameRunning = true; ratingElement.textContent = '-'; startTimer(); startBtn.textContent = '遊戲進行中'; startBtn.disabled = true; } };
+            const continueGame = () => { gameRunning = true; soundManager.play('gameStart'); initBricks(); startTimer(); startBtn.textContent = '遊戲進行中'; startBtn.disabled = true; startBtn.onclick = startGame; };
+            const levelUp = () => { gameRunning = false; stopTimer(); soundManager.play('levelWin'); const timeTaken = Math.floor((Date.now() - levelStartTime) / 1000); const rating = calculateRating(timeTaken); ratingElement.textContent = rating; score = 0; scoreElement.textContent = score; currentLevel++; resetBall(); startBtn.textContent = '繼續下一關'; startBtn.disabled = false; startBtn.onclick = continueGame; };
+            const finalWin = () => { gameRunning = false; gameWon = true; stopTimer(); soundManager.play('levelWin'); const timeTaken = Math.floor((Date.now() - levelStartTime) / 1000); const rating = calculateRating(timeTaken); ratingElement.textContent = rating; startBtn.textContent = '再次挑戰'; startBtn.disabled = false; startBtn.onclick = resetGame; };
+            const resetGame = () => { gameRunning = false; stopTimer(); soundManager.play('gameStart'); timerElement.textContent = '0'; ratingElement.textContent = '-'; score = 0; lives = 3; currentLevel = 1; gameWon = false; paddle.width = initialPaddleWidth; scoreElement.textContent = score; livesElement.textContent = lives; startBtn.textContent = '開始遊戲'; startBtn.disabled = false; startBtn.onclick = startGame; resetBall(); paddle.x = canvas.width / 2 - paddle.width / 2; paddle.moving = 0; updateLEDStatus('idle'); initBricks(); };
+            const gameOver = () => { gameRunning = false; stopTimer(); soundManager.play('levelLose'); startBtn.textContent = '重新開始'; startBtn.disabled = false; startBtn.onclick = resetGame; };
+            const handleKeyDown = (e) => { paddle.speed = paddle.keyboardSpeed; if (e.key === 'a' || e.key === 'A') paddle.moving = -1; else if (e.key === 'd' || e.key === 'D') paddle.moving = 1; };
+            const handleKeyUp = (e) => { if ((e.key === 'a' || e.key === 'A') && paddle.moving === -1) paddle.moving = 0; else if ((e.key === 'd' || e.key === 'D') && paddle.moving === 1) paddle.moving = 0; };
+            const gameLoop = () => { if(gameManager.activeGame !== 'pinball') return; update(); draw(); gameManager.loopId = requestAnimationFrame(gameLoop); };
+            const initialize = () => { updateConnectionStatus(false); initBricks(); resetGame(); connectMQTT(); gameLoop(); };
+            
+            gameManager.addManagedListener(document, 'keydown', handleKeyDown); gameManager.addManagedListener(document, 'keyup', handleKeyUp); resetBtn.addEventListener('click', resetGame); initialize();
+        }
+
+        // --- 遊戲 3: 3D Dino (最終完美修正版) ---
+        function launchDinoGame() {
+            const mqttUrl = 'wss://192.168.0.141:9002'; 
+            const mqttTopic = 'RadioRingCon77/webcam';
+            const statusEl = document.getElementById('mqtt-status');
+            const timerEl = document.getElementById('dino-timer'); // 取得計時器元素
+            const wrapper = document.getElementById('dino-game-wrapper');
+            const uiLayer = document.getElementById('chrome-no-internet'); // 開始選單
+            const restartLayer = document.getElementById('game-restart'); // 結束選單
+            
+            // 1. 顯示容器
+            wrapper.style.display = 'block';
+            statusEl.style.display = 'block';
+            timerEl.style.display = 'block'; // 顯示計時器
+            
+            // 2. [關鍵修復] 尋找並分類移動 Dino 的 Canvas
+            const allCanvases = document.querySelectorAll('canvas');
+            
+            allCanvases.forEach(cvs => {
+                // 排除其他遊戲的畫布
+                if (cvs.id === 'rocket-gameCanvas' || cvs.id === 'pinball-gameCanvas') return;
+
+                // 搬移到 wrapper 內
+                wrapper.appendChild(cvs);
+                cvs.style.display = 'block';
+                cvs.style.position = 'absolute';
+                cvs.style.outline = 'none';
+
+                // [重點] 分辨這是 3D 還是 2D 分數畫布
+                const is3D = !!cvs.getContext('webgl') || !!cvs.getContext('experimental-webgl');
+
+                if (is3D) {
+                    // 3D 遊戲背景：全螢幕，放最底層
+                    cvs.style.top = '0';
+                    cvs.style.left = '0';
+                    cvs.style.width = '100%';
+                    cvs.style.height = '100%';
+                    cvs.style.zIndex = '0'; 
+                } else {
+                    // 2D 分數文字：保持原比例，置中上方，浮在 3D 上面
+                    cvs.style.width = 'auto'; 
+                    cvs.style.height = 'auto';
+                    cvs.style.top = '80px'; // 稍微往下移一點，避開狀態列
+                    cvs.style.left = '50%';
+                    cvs.style.transform = 'translateX(-50%)'; 
+                    cvs.style.zIndex = '25'; 
+                }
+            });
+
+            // 3. 設定 UI 層級 (確保按鈕可點擊)
+            if (uiLayer) {
+                uiLayer.style.position = 'absolute';
+                uiLayer.style.zIndex = '20'; 
+                uiLayer.style.width = '100%';
+                uiLayer.style.height = '100%';
+                uiLayer.style.pointerEvents = 'auto'; 
+            }
+
+            if (restartLayer) {
+                restartLayer.style.position = 'absolute';
+                restartLayer.style.zIndex = '30'; 
+                restartLayer.style.width = '100%';
+                restartLayer.style.height = '100%';
+                restartLayer.style.pointerEvents = 'auto';
+            }
+
+            // 4. [新增] 遊戲狀態與計時器監控 + Telegram 發送
+            let gameStartTime = 0;
+            let isTimerRunning = false;
+            let isGameOverSent = false; // 防止重複發送的標記
+
+            // Telegram 設定 (沿用您的設定)
+            const TELEGRAM_BOT_TOKEN = '8285866980:AAG1yh-PA0U9DdQIhHonYtLQF48QZEzEqP4';
+            const TELEGRAM_CHAT_ID = '-4926583753';
+
+            const sendTelegramMessage = (seconds) => {
+                if (TELEGRAM_BOT_TOKEN.startsWith('YOUR_')) return; // 防呆
+                
+                const now = new Date();
+                const dateStr = `${now.getFullYear()}/${(now.getMonth()+1).toString().padStart(2,'0')}/${now.getDate().toString().padStart(2,'0')}`;
+                const timeStr = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
+                
+                const message = `🦖 3D 小恐龍\n\n💀 遊戲結束！\n⏱️ 存活時間: ${seconds} 秒\n📅 時間: ${dateStr} ${timeStr}`;
+                
+                const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+                fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: message }),
+                }).catch(err => console.error('Telegram Error:', err));
+            };
+
+            const gameStateMonitor = setInterval(() => {
+                // 檢查使用者是否離開了 Dino 遊戲
+                if (gameManager.activeGame !== 'dino') {
+                    clearInterval(gameStateMonitor);
+                    return;
+                }
+
+                const startBtn = document.getElementById('game-start');
+                
+                // [自動開始] 偵測按鈕出現就點擊
+                if (startBtn && !startBtn.classList.contains('hidden')) {
+                    console.log("[Dino] 自動點擊開始遊戲");
+                    startBtn.click();
+                }
+
+                // [計時器邏輯]
+                // 使用 getComputedStyle 來確保抓到真實的顯示狀態
+                const uiStyle = window.getComputedStyle(uiLayer);
+                const restartStyle = window.getComputedStyle(restartLayer);
+
+                // 判斷是否為「可見」狀態
+                const isStartVisible = (uiStyle.display !== 'none' && uiStyle.opacity !== '0' && uiStyle.visibility !== 'hidden');
+                const isRestartVisible = (restartStyle.display !== 'none' && restartStyle.opacity !== '0' && restartStyle.visibility !== 'hidden');
+
+                // 只有當「開始選單」和「結束選單」都看不見時，才算遊戲進行中
+                if (!isStartVisible && !isRestartVisible) {
+                    if (!isTimerRunning) {
+                        isTimerRunning = true;
+                        gameStartTime = Date.now(); // 鎖定開始時間
+                        isGameOverSent = false; // 重置發送標記
+                    }
+                    // 更新 UI
+                    const elapsed = Math.floor((Date.now() - gameStartTime) / 1000);
+                    const mins = Math.floor(elapsed / 60).toString().padStart(2, '0');
+                    const secs = (elapsed % 60).toString().padStart(2, '0');
+                    timerEl.innerText = `TIME: ${mins}:${secs}`;
+                } else {
+                    // 遊戲暫停或結束
+                    // 如果剛才是執行狀態，且現在看到了結束畫面 => 代表剛剛死掉
+                    if (isTimerRunning && isRestartVisible) {
+                        if (!isGameOverSent) {
+                            const finalDuration = Math.floor((Date.now() - gameStartTime) / 1000);
+                            sendTelegramMessage(finalDuration);
+                            isGameOverSent = true; // 標記已發送，避免重複
+                        }
+                    }
+                    isTimerRunning = false;
+                }
+
+            }, 100); // 每 0.1 秒檢查一次
+
+            // 5. 觸發視窗縮放 (修復白畫面)
+            setTimeout(() => {
+                window.dispatchEvent(new Event('resize'));
+            }, 100);
+
+            // --- MQTT 邏輯 (維持不變) ---
+            function updateStatusUI(text, type) {
+                statusEl.innerText = text;
+                if (type === 'connecting') {
+                    statusEl.style.color = '#ffaa00';
+                    statusEl.style.backgroundColor = 'rgba(0, 0, 0, 0.7)';
+                } else if (type === 'connected') {
+                    statusEl.style.color = '#00ff00';
+                    statusEl.style.backgroundColor = 'rgba(0, 0, 0, 0.7)';
+                } else if (type === 'error') {
+                    statusEl.style.color = '#ff0000';
+                    statusEl.style.backgroundColor = 'rgba(50, 0, 0, 0.8)';
+                } else if (type === 'action') {
+                    statusEl.style.backgroundColor = 'rgba(0, 100, 255, 0.5)';
+                    setTimeout(() => {
+                        statusEl.style.backgroundColor = 'rgba(0, 0, 0, 0.7)';
+                    }, 200);
+                }
+            }
+
+            console.log(`[Dino] 正在嘗試連接至: ${mqttUrl}`);
+            updateStatusUI(`連接中...`, 'connecting');
+            
+            const client = mqtt.connect(mqttUrl, {
+                clientId: 'mqtt_dino_' + Math.random().toString(16).substr(2, 8),
+                connectTimeout: 4000,
+                rejectUnauthorized: false 
+            });
+            
+            gameManager.mqttClient = client;
+
+            const KEY_UP = 38;
+            const KEY_DOWN = 40;
+            let lastCommand = 'stop';
+
+            client.on('connect', () => {
+                console.log('[Dino] MQTT 已連接!');
+                updateStatusUI('MQTT: 已連線 (等待指令)', 'connected');
+                client.subscribe(mqttTopic, (err) => {
+                    if (err) updateStatusUI('MQTT: 訂閱失敗', 'error');
+                });
+            });
+
+            client.on('error', (err) => {
+                console.error('[Dino] MQTT Error:', err);
+                updateStatusUI('MQTT: 連線錯誤', 'error');
+            });
+            
+            client.on('offline', () => {
+                updateStatusUI('MQTT: 連線中斷', 'error');
+            });
+
+            client.on('message', (topic, message) => {
+                if (gameManager.activeGame !== 'dino') return;
+                try {
+                    const data = JSON.parse(message.toString());
+                    if (data.command) {
+                        const displayText = `MQTT: 收到指令 [${data.command}]`;
+                        statusEl.innerText = displayText;
+                        updateStatusUI(displayText, 'action');
+                        handleMqttCommand(data.command);
+                    }
+                } catch (e) { console.error('JSON Parse Error', e); }
+            });
+
+            function handleMqttCommand(command) {
+                if (command === lastCommand) return;
+                if (lastCommand === 'up') simulateKey(KEY_UP, 'keyup');
+                else if (lastCommand === 'down') simulateKey(KEY_DOWN, 'keyup');
+                if (command === 'up') simulateKey(KEY_UP, 'keydown');
+                else if (command === 'down') simulateKey(KEY_DOWN, 'keydown');
+                lastCommand = command;
+            }
+
+            function simulateKey(keyCode, type) {
+                const event = new KeyboardEvent(type, { bubbles: true, cancelable: true });
+                Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+                window.dispatchEvent(event);
+            }
+
+            // 清理函式
+            gameManager.cleanup = () => {
+                statusEl.style.display = 'none';
+                timerEl.style.display = 'none'; // 隱藏計時器
+                wrapper.style.display = 'none';
+                clearInterval(gameStateMonitor); // 停止監控
+            };
+        }
+
+        // --- 初始化監聽 ---
+        document.addEventListener('DOMContentLoaded', () => {
+            const initOverlay = document.getElementById('init-overlay');
+            document.getElementById('start-system-btn').addEventListener('click', async () => {
+                await soundManager.init();
+                yatingManager.init();
+                yatingManager.unlock(); 
+                initOverlay.style.display = 'none';
+                
+                const clapBtn = document.getElementById('clap-toggle-btn');
+                if (clapBtn) {
+                    clapBtn.addEventListener('click', () => {
+                        soundManager.play('menuSelect');
+                        audioSensor.toggleClap();
+                    });
+                }
+                
+                document.getElementById('start-rocket-game').addEventListener('click', () => { soundManager.play('menuSelect'); gameManager.startGame('rocket'); });
+                document.getElementById('start-pinball-game').addEventListener('click', () => { soundManager.play('menuSelect'); gameManager.startGame('pinball'); });
+                document.getElementById('start-dino-game').addEventListener('click', () => { soundManager.play('menuSelect'); gameManager.startGame('dino'); }); // 新增
+                document.getElementById('start-ai-game').addEventListener('click', () => { soundManager.play('menuSelect'); gameManager.startGame('ai-chat'); });
+                document.querySelectorAll('.back-to-menu').forEach(button => { button.addEventListener('click', () => gameManager.showMenu()); });
+                
+                gameManager.initMenu();
+            });
+        });
+    </script>
+</body>
+</html>
